@@ -1,0 +1,23 @@
+{
+  "name": "dataset-review-studio-test",
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2026-03-01",
+  "d1_databases": [
+    {
+      "binding": "DRS_DB",
+      "database_name": "dataset-review-studio-test",
+      "database_id": "00000000-0000-0000-0000-000000000001",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "APP_ORIGIN": "http://localhost:8787",
+    "R2_PUBLIC_BASE_URL": "https://pub-test.r2.dev",
+    "SESSION_TTL_SECONDS": "259200",
+    "PBKDF2_ITERATIONS": "100000",
+    "APP_VERSION": "test"
+  },
+  "observability": {
+    "enabled": false
+  }
+}

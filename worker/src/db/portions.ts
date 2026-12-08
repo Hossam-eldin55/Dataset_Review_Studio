@@ -26,23 +26,50 @@ export async function listPortions(
       ? "AND EXISTS (SELECT 1 FROM portion_members pm2 WHERE pm2.portion_id = p.id AND pm2.user_id = ?2)"
       : "";
 
-  return all<PortionSummary>(
-    db,
-    `SELECT p.id, p.dataset_id, p.name, p.slug, p.ordinal, p.start_index, p.end_index,
-       (SELECT COUNT(*) FROM images i WHERE i.portion_id = p.id) AS image_count,
-       p.is_active, p.created_at, p.updated_at,
-       EXISTS(SELECT 1 FROM portion_members pm WHERE pm.portion_id = p.id AND pm.user_id = ?2) AS is_assigned,
-       (SELECT COUNT(*) FROM portion_members pm3 WHERE pm3.portion_id = p.id) AS member_count,
-       (SELECT COUNT(*) FROM images i2 WHERE i2.portion_id = p.id AND i2.status = 'pending') AS pending_count,
-       (SELECT COUNT(*) FROM images i3 WHERE i3.portion_id = p.id AND i3.status = 'accepted') AS accepted_count,
-       (SELECT COUNT(*) FROM images i4 WHERE i4.portion_id = p.id AND i4.status = 'rejected') AS rejected_count,
-       (SELECT COUNT(*) FROM images i5 WHERE i5.portion_id = p.id AND i5.status = 'skipped') AS skipped_count
-     FROM portions p
-     WHERE p.dataset_id = ?1 ${mineClause}
-     ORDER BY p.ordinal ASC
-     LIMIT ?3`,
-    [input.datasetId, input.userId, input.limit],
-  );
+  const bindings = [input.datasetId, input.userId, input.limit];
+
+  // Counters live in portion_stats and are maintained by triggers, so this is
+  // one indexed join instead of six correlated COUNT(*) scans over every image.
+  try {
+    return await all<PortionSummary>(
+      db,
+      `SELECT p.id, p.dataset_id, p.name, p.slug, p.ordinal, p.start_index, p.end_index,
+         COALESCE(ps.pending, 0) + COALESCE(ps.accepted, 0)
+           + COALESCE(ps.rejected, 0) + COALESCE(ps.skipped, 0) AS image_count,
+         p.is_active, p.created_at, p.updated_at,
+         EXISTS(SELECT 1 FROM portion_members pm WHERE pm.portion_id = p.id AND pm.user_id = ?2) AS is_assigned,
+         (SELECT COUNT(*) FROM portion_members pm3 WHERE pm3.portion_id = p.id) AS member_count,
+         COALESCE(ps.pending, 0) AS pending_count,
+         COALESCE(ps.accepted, 0) AS accepted_count,
+         COALESCE(ps.rejected, 0) AS rejected_count,
+         COALESCE(ps.skipped, 0) AS skipped_count
+       FROM portions p
+       LEFT JOIN portion_stats ps ON ps.portion_id = p.id
+       WHERE p.dataset_id = ?1 ${mineClause}
+       ORDER BY p.ordinal ASC
+       LIMIT ?3`,
+      bindings,
+    );
+  } catch {
+    // Counter tables missing (migration not applied): use the live aggregate.
+    return all<PortionSummary>(
+      db,
+      `SELECT p.id, p.dataset_id, p.name, p.slug, p.ordinal, p.start_index, p.end_index,
+         (SELECT COUNT(*) FROM images i WHERE i.portion_id = p.id) AS image_count,
+         p.is_active, p.created_at, p.updated_at,
+         EXISTS(SELECT 1 FROM portion_members pm WHERE pm.portion_id = p.id AND pm.user_id = ?2) AS is_assigned,
+         (SELECT COUNT(*) FROM portion_members pm3 WHERE pm3.portion_id = p.id) AS member_count,
+         (SELECT COUNT(*) FROM images i2 WHERE i2.portion_id = p.id AND i2.status = 'pending') AS pending_count,
+         (SELECT COUNT(*) FROM images i3 WHERE i3.portion_id = p.id AND i3.status = 'accepted') AS accepted_count,
+         (SELECT COUNT(*) FROM images i4 WHERE i4.portion_id = p.id AND i4.status = 'rejected') AS rejected_count,
+         (SELECT COUNT(*) FROM images i5 WHERE i5.portion_id = p.id AND i5.status = 'skipped') AS skipped_count
+       FROM portions p
+       WHERE p.dataset_id = ?1 ${mineClause}
+       ORDER BY p.ordinal ASC
+       LIMIT ?3`,
+      bindings,
+    );
+  }
 }
 
 export async function getPortion(db: D1Database, id: string): Promise<PortionRow | null> {

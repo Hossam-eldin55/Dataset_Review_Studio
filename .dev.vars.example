@@ -1,0 +1,5 @@
+SETUP_TOKEN=replace-with-random-setup-token
+JWT_SECRET=replace-with-random-jwt-secret
+CURSOR_SECRET=replace-with-random-cursor-secret
+INGEST_TOKEN=replace-with-random-ingest-token
+APP_ORIGIN=http://localhost:8787

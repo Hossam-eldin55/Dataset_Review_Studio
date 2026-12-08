@@ -1,0 +1,37 @@
+# Node / web
+node_modules/
+web/dist/
+dist-worker/
+
+# Secrets (never commit)
+.env
+.env.*
+!.env.example
+
+# Wrangler / Cloudflare local state
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Importer local state
+.importer-state/
+.import-state/
+*.import-state.json
+importer-state.json
+
+# Local database dumps (may contain user data)
+backups/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.log
