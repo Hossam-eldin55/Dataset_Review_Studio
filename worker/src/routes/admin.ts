@@ -14,7 +14,6 @@ import {
 import { getDataset, getDefaultDataset, listDatasets, parseCategories } from "../db/datasets";
 import {
   listPortions,
-  portionMembers,
   renamePortion,
   replacePortionMembers,
 } from "../db/portions";
@@ -144,14 +143,37 @@ export async function handleAdminPortions(
     limit,
   });
 
-  const items = [];
-  for (const portion of portions) {
-    items.push({
-      ...portion,
-      is_assigned: portion.is_assigned === 1,
-      members: await portionMembers(env.DRS_DB, portion.id),
-    });
+  // One query for every assignment in the dataset instead of one per portion.
+  const members = await all<{
+    portion_id: string;
+    id: string;
+    email: string;
+    name: string;
+    role: Role;
+  }>(
+    env.DRS_DB,
+    `SELECT u.portion_id, u.id, u.email, u.name, u.role
+     FROM users u
+     JOIN portions p ON p.id = u.portion_id
+     WHERE p.dataset_id = ?1
+     ORDER BY u.email ASC`,
+    [datasetId],
+  );
+  const membersByPortion = new Map<
+    string,
+    Array<{ id: string; email: string; name: string; role: Role }>
+  >();
+  for (const member of members) {
+    const list = membersByPortion.get(member.portion_id) ?? [];
+    list.push({ id: member.id, email: member.email, name: member.name, role: member.role });
+    membersByPortion.set(member.portion_id, list);
   }
+
+  const items = portions.map((portion) => ({
+    ...portion,
+    is_assigned: portion.is_assigned === 1,
+    members: membersByPortion.get(portion.id) ?? [],
+  }));
   return json({ items, next_cursor: null });
 }
 

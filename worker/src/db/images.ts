@@ -19,6 +19,8 @@ export interface ImageFilters {
   scope: "mine" | "all";
   status: Status | null;
   portionId: string | null;
+  /** The single portion assigned to the viewer (null for admins/unassigned). */
+  userPortionId: string | null;
   q: string | null;
   updatedFrom: string | null;
   updatedTo: string | null;
@@ -38,10 +40,14 @@ function buildBaseWhere(filters: ImageFilters, includeStatus: boolean): WherePar
   const bindings: (string | number | null)[] = [filters.datasetId];
 
   if (filters.scope === "mine" && filters.role !== "admin") {
-    where.push(
-      "EXISTS (SELECT 1 FROM portion_members pm WHERE pm.portion_id = i.portion_id AND pm.user_id = ?)",
-    );
-    bindings.push(filters.userId);
+    // One portion per reviewer: an equality instead of a membership EXISTS,
+    // so the planner can use (dataset_id, portion_id, status, image_key).
+    if (filters.userPortionId) {
+      where.push("i.portion_id = ?");
+      bindings.push(filters.userPortionId);
+    } else {
+      where.push("1 = 0");
+    }
   }
   if (filters.portionId) {
     where.push("i.portion_id = ?");
@@ -176,38 +182,32 @@ async function readCounterCounts(
   const scopeMine = filters.scope === "mine" && filters.role !== "admin";
 
   try {
+    if (scopeMine) {
+      // One portion per reviewer: a single counter row, no membership joins.
+      if (!filters.userPortionId) return emptyCounts();
+      // A specific portion only makes sense if it is the viewer's own.
+      if (filters.portionId && filters.portionId !== filters.userPortionId) {
+        return emptyCounts();
+      }
+      const row = await first<CounterRow>(
+        db,
+        `SELECT ps.pending, ps.accepted, ps.rejected, ps.skipped
+         FROM portion_stats ps
+         JOIN portions p ON p.id = ps.portion_id
+         WHERE ps.portion_id = ?1 AND p.dataset_id = ?2`,
+        [filters.userPortionId, filters.datasetId],
+      );
+      return row ? counterCounts(row) : emptyCounts();
+    }
+
     if (filters.portionId) {
       const row = await first<CounterRow>(
         db,
         `SELECT ps.pending, ps.accepted, ps.rejected, ps.skipped
          FROM portion_stats ps
          JOIN portions p ON p.id = ps.portion_id
-         WHERE ps.portion_id = ?1 AND p.dataset_id = ?2
-           ${
-             scopeMine
-               ? "AND EXISTS (SELECT 1 FROM portion_members pm WHERE pm.portion_id = ps.portion_id AND pm.user_id = ?3)"
-               : ""
-           }`,
-        scopeMine
-          ? [filters.portionId, filters.datasetId, filters.userId]
-          : [filters.portionId, filters.datasetId],
-      );
-      return row ? counterCounts(row) : emptyCounts();
-    }
-
-    if (scopeMine) {
-      // Sum only the portions this user is assigned to within the dataset.
-      const row = await first<CounterRow>(
-        db,
-        `SELECT COALESCE(SUM(ps.pending), 0) AS pending,
-                COALESCE(SUM(ps.accepted), 0) AS accepted,
-                COALESCE(SUM(ps.rejected), 0) AS rejected,
-                COALESCE(SUM(ps.skipped), 0) AS skipped
-         FROM portion_members pm
-         JOIN portions p ON p.id = pm.portion_id
-         JOIN portion_stats ps ON ps.portion_id = pm.portion_id
-         WHERE pm.user_id = ?1 AND p.dataset_id = ?2`,
-        [filters.userId, filters.datasetId],
+         WHERE ps.portion_id = ?1 AND p.dataset_id = ?2`,
+        [filters.portionId, filters.datasetId],
       );
       return row ? counterCounts(row) : emptyCounts();
     }
@@ -292,7 +292,7 @@ export async function updateImageStatus(
     userId: string;
     now: string;
   },
-): Promise<ImageListRow | null> {
+): Promise<boolean> {
   const result = await run(
     db,
     `UPDATE images
@@ -315,8 +315,7 @@ export async function updateImageStatus(
   // D1's `meta.changes` also counts rows written by triggers (the stats
   // counters), so a successful single-row update reports more than 1 here.
   // The WHERE matches at most one row by primary key, so any match is >= 1.
-  if (result.meta.changes === 0) return null;
-  return getImageById(db, input.imageId);
+  return result.meta.changes !== 0;
 }
 
 export function toImageListItem(row: ImageListRow, canEdit: boolean): ImageListItem {

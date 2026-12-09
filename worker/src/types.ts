@@ -12,6 +12,9 @@ export interface UserRow {
   password_iterations: number;
   password_alg: string;
   is_disabled: number;
+  portion_id: string | null;
+  portion_assigned_by: string | null;
+  portion_assigned_at: string | null;
   created_at: string;
   updated_at: string;
   last_login_at: string | null;

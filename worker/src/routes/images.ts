@@ -12,7 +12,7 @@ import {
   type ImageFilters,
 } from "../db/images";
 import { insertReviewEvent, listLabelEvents, listReviewEvents } from "../db/events";
-import { assignedPortionIds } from "../db/portions";
+import { getUserPortionId } from "../db/users";
 import { decodeCursor, encodeCursor, cursorSecret } from "../lib/cursor";
 import { ApiError, json, readJson } from "../lib/http";
 import { canEditImage } from "../lib/permissions";
@@ -109,6 +109,7 @@ export async function handleImagesList(
   const portionId = url.searchParams.get("portion_id");
   const q = url.searchParams.get("q")?.trim() || null;
 
+  const viewerPortion = user.role === "admin" ? null : await getUserPortionId(env.DRS_DB, user.id);
   const filters: ImageFilters = {
     datasetId: dataset.id,
     userId: user.id,
@@ -116,12 +117,12 @@ export async function handleImagesList(
     scope,
     status,
     portionId,
+    userPortionId: viewerPortion,
     q,
     updatedFrom: dates.from,
     updatedTo: dates.to,
   };
 
-  const assigned = await assignedPortionIds(env.DRS_DB, user.id);
   const { rows, nextCursor } = await listImages(
     env.DRS_DB,
     filters,
@@ -134,7 +135,7 @@ export async function handleImagesList(
 
   return json({
     items: rows.map((row) =>
-      toImageListItem(row, canEditImage(user, row.portion_id, assigned)),
+      toImageListItem(row, canEditImage(user, row.portion_id, viewerPortion)),
     ),
     next_cursor: nextCursor,
     stats,
@@ -152,12 +153,12 @@ export async function handleImageByUrl(
   if (!image) throw new ApiError(404, "NOT_FOUND", "Image not found.");
 
   const dataset = await getDataset(env.DRS_DB, image.dataset_id);
-  const assigned = await assignedPortionIds(env.DRS_DB, user.id);
+  const viewerPortion = user.role === "admin" ? null : await getUserPortionId(env.DRS_DB, user.id);
   return json({
     image: toImageDetail(
       image,
       dataset ? parseCategories(dataset) : [],
-      canEditImage(user, image.portion_id, assigned),
+      canEditImage(user, image.portion_id, viewerPortion),
     ),
   });
 }
@@ -172,12 +173,12 @@ export async function handleImageById(
   if (!image) throw new ApiError(404, "NOT_FOUND", "Image not found.");
 
   const dataset = await getDataset(env.DRS_DB, image.dataset_id);
-  const assigned = await assignedPortionIds(env.DRS_DB, user.id);
+  const viewerPortion = user.role === "admin" ? null : await getUserPortionId(env.DRS_DB, user.id);
   return json({
     image: toImageDetail(
       image,
       dataset ? parseCategories(dataset) : [],
-      canEditImage(user, image.portion_id, assigned),
+      canEditImage(user, image.portion_id, viewerPortion),
     ),
   });
 }
@@ -244,8 +245,8 @@ export async function handleImageStatus(request: Request, env: Env): Promise<Res
     throw new ApiError(404, "NOT_FOUND", "Image not found in the specified dataset.");
   }
 
-  const assigned = await assignedPortionIds(env.DRS_DB, user.id);
-  const canEdit = canEditImage(user, image.portion_id, assigned);
+  const viewerPortion = user.role === "admin" ? null : await getUserPortionId(env.DRS_DB, user.id);
+  const canEdit = canEditImage(user, image.portion_id, viewerPortion);
   if (!canEdit) {
     throw new ApiError(403, "FORBIDDEN_EDIT", "You are not assigned to this image's portion.");
   }
@@ -307,8 +308,19 @@ export async function handleImageStatus(request: Request, env: Env): Promise<Res
     note,
   });
 
+  // The UPDATE only changes columns we already know, and the row was read
+  // above, so return the new state without a second SELECT.
+  const updatedImage = {
+    ...image,
+    status: requested,
+    version: image.version + 1,
+    updated_at: now,
+    last_reviewed_at: now,
+    last_reviewed_by: user.id,
+  };
+
   return json({
-    image: toImageListItem(updated, canEdit),
+    image: toImageListItem(updatedImage, canEdit),
     changed: true,
     event,
   });

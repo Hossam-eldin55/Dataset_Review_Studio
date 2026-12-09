@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import type { Category, ImageListRow } from "../types";
 import { getDataset, parseCategories } from "../db/datasets";
 import { getImageById, getImageByUrl, toImageDetail } from "../db/images";
-import { assignedPortionIds } from "../db/portions";
+import { getUserPortionId } from "../db/users";
 import { insertLabelEvent, resetImageLabels, updateImageLabels } from "../db/labels";
 import { ApiError, json, readJson } from "../lib/http";
 import {
@@ -40,8 +40,8 @@ export async function handleSaveLabels(request: Request, env: Env): Promise<Resp
   const image = await getImageByUrl(env.DRS_DB, imageUrl);
   if (!image) throw new ApiError(404, "NOT_FOUND", "Image not found.");
 
-  const assigned = await assignedPortionIds(env.DRS_DB, user.id);
-  if (!canEditImage(user, image.portion_id, assigned)) {
+  const viewerPortion = user.role === "admin" ? null : await getUserPortionId(env.DRS_DB, user.id);
+  if (!canEditImage(user, image.portion_id, viewerPortion)) {
     throw new ApiError(403, "FORBIDDEN_EDIT", "You are not assigned to this image's portion.");
   }
 
@@ -107,8 +107,8 @@ export async function handleResetLabels(request: Request, env: Env): Promise<Res
   const image = await getImageByUrl(env.DRS_DB, imageUrl);
   if (!image) throw new ApiError(404, "NOT_FOUND", "Image not found.");
 
-  const assigned = await assignedPortionIds(env.DRS_DB, user.id);
-  if (!canEditImage(user, image.portion_id, assigned)) {
+  const viewerPortion = user.role === "admin" ? null : await getUserPortionId(env.DRS_DB, user.id);
+  if (!canEditImage(user, image.portion_id, viewerPortion)) {
     throw new ApiError(403, "FORBIDDEN_EDIT", "You are not assigned to this image's portion.");
   }
 

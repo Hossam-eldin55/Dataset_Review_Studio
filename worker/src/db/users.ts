@@ -63,6 +63,22 @@ export async function findUserById(db: D1Database, id: string): Promise<UserRow 
   return first<UserRow>(db, "SELECT * FROM users WHERE id = ?1", [id]);
 }
 
+/**
+ * The single portion a reviewer may edit. Returns null for unassigned users
+ * and admins. One indexed row; callers skip it entirely for admins.
+ */
+export async function getUserPortionId(
+  db: D1Database,
+  userId: string,
+): Promise<string | null> {
+  const row = await first<{ portion_id: string | null }>(
+    db,
+    "SELECT portion_id FROM users WHERE id = ?1",
+    [userId],
+  );
+  return row?.portion_id ?? null;
+}
+
 export async function countAdmins(db: D1Database, activeOnly = false): Promise<number> {
   const sql = activeOnly
     ? "SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND is_disabled = 0"

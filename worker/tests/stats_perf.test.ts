@@ -89,30 +89,24 @@ describe("stats read cost", () => {
 
     // Cost of the new counter lookup for the same `scope=mine` filters.
     const counter = await testEnv.DRS_DB.prepare(
-      `SELECT COALESCE(SUM(ps.pending), 0) AS pending,
-              COALESCE(SUM(ps.accepted), 0) AS accepted,
-              COALESCE(SUM(ps.rejected), 0) AS rejected,
-              COALESCE(SUM(ps.skipped), 0) AS skipped
-       FROM portion_members pm
-       JOIN portions p ON p.id = pm.portion_id
-       JOIN portion_stats ps ON ps.portion_id = pm.portion_id
-       WHERE pm.user_id = ?1 AND p.dataset_id = ?2`,
+      `SELECT COALESCE(ps.pending, 0) AS pending,
+              COALESCE(ps.accepted, 0) AS accepted,
+              COALESCE(ps.rejected, 0) AS rejected,
+              COALESCE(ps.skipped, 0) AS skipped
+       FROM portion_stats ps
+       WHERE ps.portion_id = ?1`,
     )
-      .bind(reviewer.id, dataset.id)
+      .bind(portion.id)
       .all();
 
     // Cost of the old stats aggregate over the same corpus.
     const scan = await testEnv.DRS_DB.prepare(
       `SELECT i.status, COUNT(*) AS n
        FROM images i
-       WHERE i.dataset_id = ?1
-         AND EXISTS (
-           SELECT 1 FROM portion_members pm
-           WHERE pm.portion_id = i.portion_id AND pm.user_id = ?2
-         )
+       WHERE i.dataset_id = ?1 AND i.portion_id = ?2
        GROUP BY i.status`,
     )
-      .bind(dataset.id, reviewer.id)
+      .bind(dataset.id, portion.id)
       .all();
 
     const counterRows = counter.meta.rows_read;

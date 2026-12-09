@@ -235,9 +235,11 @@ export async function assignPortion(
   assignedBy: string | null = null,
 ): Promise<void> {
   await testEnv.DRS_DB.prepare(
-    `INSERT INTO portion_members (portion_id,user_id,assigned_by,created_at) VALUES (?,?,?,?)`,
+    `UPDATE users
+     SET portion_id = ?, portion_assigned_by = ?, portion_assigned_at = ?
+     WHERE id = ?`,
   )
-    .bind(portionId, userId, assignedBy, new Date().toISOString())
+    .bind(portionId, assignedBy, new Date().toISOString(), userId)
     .run();
 }
 

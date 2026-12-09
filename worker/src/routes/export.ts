@@ -50,6 +50,7 @@ export async function handleAdminExportImages(
     scope: "all" as const,
     status,
     portionId: null,
+    userPortionId: null,
     q: null,
     updatedFrom: null,
     updatedTo: null,

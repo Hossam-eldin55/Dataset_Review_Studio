@@ -23,7 +23,7 @@ export async function listPortions(
 ): Promise<PortionSummary[]> {
   const mineClause =
     input.scope === "mine" && input.role !== "admin"
-      ? "AND EXISTS (SELECT 1 FROM portion_members pm2 WHERE pm2.portion_id = p.id AND pm2.user_id = ?2)"
+      ? "AND p.id = (SELECT u.portion_id FROM users u WHERE u.id = ?2)"
       : "";
 
   const bindings = [input.datasetId, input.userId, input.limit];
@@ -37,14 +37,20 @@ export async function listPortions(
          COALESCE(ps.pending, 0) + COALESCE(ps.accepted, 0)
            + COALESCE(ps.rejected, 0) + COALESCE(ps.skipped, 0) AS image_count,
          p.is_active, p.created_at, p.updated_at,
-         EXISTS(SELECT 1 FROM portion_members pm WHERE pm.portion_id = p.id AND pm.user_id = ?2) AS is_assigned,
-         (SELECT COUNT(*) FROM portion_members pm3 WHERE pm3.portion_id = p.id) AS member_count,
+         ((SELECT u.portion_id FROM users u WHERE u.id = ?2) = p.id) AS is_assigned,
+         COALESCE(mc.n, 0) AS member_count,
          COALESCE(ps.pending, 0) AS pending_count,
          COALESCE(ps.accepted, 0) AS accepted_count,
          COALESCE(ps.rejected, 0) AS rejected_count,
          COALESCE(ps.skipped, 0) AS skipped_count
        FROM portions p
        LEFT JOIN portion_stats ps ON ps.portion_id = p.id
+       LEFT JOIN (
+         SELECT portion_id, COUNT(*) AS n
+         FROM users
+         WHERE portion_id IS NOT NULL
+         GROUP BY portion_id
+       ) mc ON mc.portion_id = p.id
        WHERE p.dataset_id = ?1 ${mineClause}
        ORDER BY p.ordinal ASC
        LIMIT ?3`,
@@ -57,13 +63,19 @@ export async function listPortions(
       `SELECT p.id, p.dataset_id, p.name, p.slug, p.ordinal, p.start_index, p.end_index,
          (SELECT COUNT(*) FROM images i WHERE i.portion_id = p.id) AS image_count,
          p.is_active, p.created_at, p.updated_at,
-         EXISTS(SELECT 1 FROM portion_members pm WHERE pm.portion_id = p.id AND pm.user_id = ?2) AS is_assigned,
-         (SELECT COUNT(*) FROM portion_members pm3 WHERE pm3.portion_id = p.id) AS member_count,
+         ((SELECT u.portion_id FROM users u WHERE u.id = ?2) = p.id) AS is_assigned,
+         COALESCE(mc.n, 0) AS member_count,
          (SELECT COUNT(*) FROM images i2 WHERE i2.portion_id = p.id AND i2.status = 'pending') AS pending_count,
          (SELECT COUNT(*) FROM images i3 WHERE i3.portion_id = p.id AND i3.status = 'accepted') AS accepted_count,
          (SELECT COUNT(*) FROM images i4 WHERE i4.portion_id = p.id AND i4.status = 'rejected') AS rejected_count,
          (SELECT COUNT(*) FROM images i5 WHERE i5.portion_id = p.id AND i5.status = 'skipped') AS skipped_count
        FROM portions p
+       LEFT JOIN (
+         SELECT portion_id, COUNT(*) AS n
+         FROM users
+         WHERE portion_id IS NOT NULL
+         GROUP BY portion_id
+       ) mc ON mc.portion_id = p.id
        WHERE p.dataset_id = ?1 ${mineClause}
        ORDER BY p.ordinal ASC
        LIMIT ?3`,
@@ -74,28 +86,6 @@ export async function listPortions(
 
 export async function getPortion(db: D1Database, id: string): Promise<PortionRow | null> {
   return first<PortionRow>(db, "SELECT * FROM portions WHERE id = ?1", [id]);
-}
-
-export async function assignedPortionIds(db: D1Database, userId: string): Promise<Set<string>> {
-  const rows = await all<{ portion_id: string }>(
-    db,
-    "SELECT portion_id FROM portion_members WHERE user_id = ?1",
-    [userId],
-  );
-  return new Set(rows.map((row) => row.portion_id));
-}
-
-export async function portionMembers(
-  db: D1Database,
-  portionId: string,
-): Promise<Array<{ id: string; email: string; name: string; role: Role }>> {
-  return all<{ id: string; email: string; name: string; role: Role }>(
-    db,
-    `SELECT u.id, u.email, u.name, u.role
-     FROM portion_members pm JOIN users u ON u.id = pm.user_id
-     WHERE pm.portion_id = ?1 ORDER BY u.email ASC`,
-    [portionId],
-  );
 }
 
 export async function renamePortion(
@@ -114,18 +104,46 @@ export async function replacePortionMembers(
   assignedBy: string,
 ): Promise<void> {
   const now = nowIso();
-  const statements: D1PreparedStatement[] = [
-    db.prepare("DELETE FROM portion_members WHERE portion_id = ?1").bind(portionId),
-  ];
-  for (const userId of userIds) {
+  const unique = [...new Set(userIds)];
+  const statements: D1PreparedStatement[] = [];
+
+  if (unique.length === 0) {
     statements.push(
       db
         .prepare(
-          "INSERT INTO portion_members (portion_id, user_id, assigned_by, created_at) VALUES (?1, ?2, ?3, ?4)",
+          `UPDATE users
+           SET portion_id = NULL, portion_assigned_by = NULL, portion_assigned_at = NULL
+           WHERE portion_id = ?1`,
         )
-        .bind(portionId, userId, assignedBy, now),
+        .bind(portionId),
+    );
+  } else {
+    // Clear reviewers removed from this portion.
+    const notIn = unique.map((_, index) => `?${index + 2}`).join(",");
+    statements.push(
+      db
+        .prepare(
+          `UPDATE users
+           SET portion_id = NULL, portion_assigned_by = NULL, portion_assigned_at = NULL
+           WHERE portion_id = ?1 AND id NOT IN (${notIn})`,
+        )
+        .bind(portionId, ...unique),
+    );
+
+    // Assign the selected reviewers. portion_id is a single column, so this
+    // also removes them from whichever portion they had before.
+    const inList = unique.map((_, index) => `?${index + 4}`).join(",");
+    statements.push(
+      db
+        .prepare(
+          `UPDATE users
+           SET portion_id = ?1, portion_assigned_by = ?2, portion_assigned_at = ?3
+           WHERE id IN (${inList})`,
+        )
+        .bind(portionId, assignedBy, now, ...unique),
     );
   }
+
   await db.batch(statements);
 }
 

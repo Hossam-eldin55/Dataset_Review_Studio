@@ -127,14 +127,17 @@ describe("admin endpoints", () => {
     const edit = await changeStatus(fx.reviewerCookie, fx.otherImage.imageUrl, "accepted");
     expect(edit.status).toBe(200);
 
+    // Assignment is a single column now: assigning to another portion moves the
+    // reviewer, and they lose edit access to the previous one.
+    const revoked = await changeStatus(fx.reviewerCookie, fx.assignedImage.imageUrl, "accepted");
+    expect(revoked.status).toBe(403);
+
     const mine = await api(
       `/api/portions?dataset_id=${fx.datasetId}&scope=mine&limit=50`,
       { cookie: fx.reviewerCookie },
     );
     const mineBody = await responseJson<{ items: Array<{ id: string; is_assigned: boolean }> }>(mine);
-    expect(mineBody.items.map((item) => item.id).sort()).toEqual(
-      [fx.assignedPortionId, fx.otherPortionId].sort(),
-    );
+    expect(mineBody.items.map((item) => item.id)).toEqual([fx.otherPortionId]);
     expect(mineBody.items.every((item) => item.is_assigned)).toBe(true);
   });
 
